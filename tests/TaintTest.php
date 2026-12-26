@@ -5207,6 +5207,162 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testPartialAnalysisDetectsTaintThroughTraitMethodInheritedFromParent(): void
+    {
+        $this->addFile(
+            self::$src_dir_path . 'Evaluates.php',
+            '<?php
+                trait Evaluates
+                {
+                    private int $calls = 0;
+
+                    public function evaluate(string $value): string
+                    {
+                        $this->calls++;
+
+                        return $value;
+                    }
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Component.php',
+            '<?php
+                abstract class Component
+                {
+                    use Evaluates;
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Button.php',
+            '<?php
+                final class Button extends Component {}',
+        );
+        $entry_path = self::$src_dir_path . 'entry.php';
+        $this->addFile(
+            $entry_path,
+            '<?php
+                $x = $_GET["x"] ?? "";
+                if (is_string($x)) {
+                    echo (new Button())->evaluate($x);
+                }',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml');
+
+        $this->analyzeFile($entry_path, new Context(), false);
+    }
+
+    public function testPartialAnalysisDetectsTaintThroughTraitMethodAliasWhenOriginalOverridden(): void
+    {
+        $this->addFile(
+            self::$src_dir_path . 'Evaluates.php',
+            '<?php
+                trait Evaluates
+                {
+                    private int $calls = 0;
+
+                    public function evaluate(string $value): string
+                    {
+                        $this->calls++;
+
+                        return $value;
+                    }
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Component.php',
+            '<?php
+                abstract class Component
+                {
+                    use Evaluates {
+                        evaluate as evalAlias;
+                    }
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Button.php',
+            '<?php
+                final class Button extends Component
+                {
+                    public function evaluate(string $value): string
+                    {
+                        return "safe";
+                    }
+                }',
+        );
+        $entry_path = self::$src_dir_path . 'entry.php';
+        $this->addFile(
+            $entry_path,
+            '<?php
+                $x = $_GET["x"] ?? "";
+                if (is_string($x)) {
+                    echo (new Button())->evalAlias($x);
+                }',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml');
+
+        $this->analyzeFile($entry_path, new Context(), false);
+    }
+
+    public function testPartialAnalysisDetectsTaintThroughTraitMethodAliasWhenParentOverridesOriginal(): void
+    {
+        $this->addFile(
+            self::$src_dir_path . 'Evaluates.php',
+            '<?php
+                trait Evaluates
+                {
+                    private int $calls = 0;
+
+                    public function evaluate(string $value): string
+                    {
+                        $this->calls++;
+
+                        return $value;
+                    }
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Component.php',
+            '<?php
+                abstract class Component
+                {
+                    use Evaluates {
+                        evaluate as evalAlias;
+                    }
+
+                    public function evaluate(string $value): string
+                    {
+                        return "safe";
+                    }
+                }',
+        );
+        $this->addFile(
+            self::$src_dir_path . 'Button.php',
+            '<?php
+                final class Button extends Component {}',
+        );
+        $entry_path = self::$src_dir_path . 'entry.php';
+        $this->addFile(
+            $entry_path,
+            '<?php
+                $x = $_GET["x"] ?? "";
+                if (is_string($x)) {
+                    echo (new Button())->evalAlias($x);
+                }',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml');
+
+        $this->analyzeFile($entry_path, new Context(), false);
+    }
+
     /**
      * @return array<string, array{string, bool}>
      * @psalm-pure
@@ -16072,6 +16228,144 @@ final class TaintTest extends TestCase
 
                     new Comments(["comment" => (string) $_GET["comment"]]);
                     (new Activity([]))->printIds();',
+            ],
+            'subclassesDoNotShareTaintsOfTraitMethodInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        private int $calls = 0;
+
+                        public function evaluate(string $value): string
+                        {
+                            $this->calls++;
+
+                            return $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    function title(): string
+                    {
+                        return "Users " . PHP_OS;
+                    }
+
+                    $_handler = (new Button())->evaluate((string) $_GET["x"]);
+                    echo (new Table())->evaluate(title());',
+            ],
+            'subclassesDoNotShareTaintsOfTraitMethodByRefParamInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        public function assign(string $value, ?string &$out): void
+                        {
+                            $out = $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $a = null;
+                    (new Button())->assign((string) $_GET["x"], $a);
+                    $b = null;
+                    (new Table())->assign("safe", $b);
+                    echo (string) $b;',
+            ],
+            'subclassesDoNotShareTaintsOfTraitMethodFuncGetArgsInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        public function first(): string
+                        {
+                            $args = func_get_args();
+
+                            return (string) ($args[0] ?? "");
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    (new Button())->first((string) $_GET["x"]);
+                    echo (new Table())->first("safe");',
+            ],
+            'subclassesDoNotShareTaintsOfTraitConstructorInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasValue
+                    {
+                        public string $value;
+
+                        public function __construct(string $value)
+                        {
+                            $this->value = $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use HasValue;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $_b = new Button((string) $_GET["x"]);
+                    echo (new Table("safe"))->value;',
+            ],
+            'subclassesDoNotShareTaintsOfSpecializedTraitMethodInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasValue
+                    {
+                        public string $value = "";
+
+                        /** @psalm-taint-specialize */
+                        public function setValue(string $value): void
+                        {
+                            $this->value = $value;
+                        }
+
+                        /** @psalm-taint-specialize */
+                        public function getValue(): string
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use HasValue;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $b = new Button();
+                    $b->setValue((string) $_GET["x"]);
+                    $t = new Table();
+                    $t->setValue("safe");
+                    echo $t->getValue();',
             ],
             'dontTaintTheVariableAnInheritedMethodWritesByReferenceWithWhatAnotherSubclassGivesIt' => [
                 'code' => '<?php // --taint-analysis
@@ -55981,6 +56275,293 @@ final class TaintTest extends TestCase
                     final class B extends A {}
 
                     echo B::foo((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughTraitMethodInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        private int $calls = 0;
+
+                        public function evaluate(string $value): string
+                        {
+                            $this->calls++;
+
+                            return $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    echo (new Button())->evaluate((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughTraitMethodAliasInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        private int $calls = 0;
+
+                        public function evaluate(string $value): string
+                        {
+                            $this->calls++;
+
+                            return $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates {
+                            evaluate as evalAlias;
+                        }
+                    }
+
+                    final class Button extends Component {}
+
+                    echo (new Button())->evalAlias((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughParentCallOfTraitMethodInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        private int $calls = 0;
+
+                        public function evaluate(string $value): string
+                        {
+                            $this->calls++;
+
+                            return $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component
+                    {
+                        public function evaluate(string $value): string
+                        {
+                            return parent::evaluate($value);
+                        }
+                    }
+
+                    echo (new Button())->evaluate((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughTraitMethodByRefParamInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        public function assign(string $value, ?string &$out): void
+                        {
+                            $out = $value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $a = null;
+                    (new Button())->assign((string) $_GET["x"], $a);
+                    echo (string) $a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughTraitMethodFuncGetArgsInheritedFromParent' => [
+                'code' => '<?php
+                    trait Evaluates
+                    {
+                        public function first(): string
+                        {
+                            $args = func_get_args();
+
+                            return (string) ($args[0] ?? "");
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use Evaluates;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    echo (new Button())->first((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughTraitConstructorInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasValue
+                    {
+                        public string $value;
+
+                        /** @psalm-taint-specialize */
+                        public function __construct(string $value)
+                        {
+                            $this->value = $value;
+                        }
+
+                        /** @psalm-taint-specialize */
+                        public function getValue(): string
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use HasValue;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $b = new Button((string) $_GET["x"]);
+                    echo $b->getValue();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughSpecializedTraitMethodInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasValue
+                    {
+                        public string $value = "";
+
+                        /** @psalm-taint-specialize */
+                        public function setValue(string $value): void
+                        {
+                            $this->value = $value;
+                        }
+
+                        /** @psalm-taint-specialize */
+                        public function getValue(): string
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    abstract class Component
+                    {
+                        use HasValue;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $b = new Button();
+                    $b->setValue((string) $_GET["x"]);
+                    echo $b->getValue();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughSpecializedTraitConstructorThisOutInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasItems
+                    {
+                        /** @psalm-taint-specialize */
+                        public function __construct(string $value)
+                        {
+                            parent::__construct();
+                            $this->append($value);
+                        }
+                    }
+
+                    /**
+                     * @psalm-suppress ImmutableDependency
+                     * @extends \ArrayObject<int, string>
+                     */
+                    abstract class Component extends \ArrayObject
+                    {
+                        use HasItems;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    echo serialize(new Button((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughSpecializedTraitMethodThisOutInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasItems
+                    {
+                        /** @psalm-taint-specialize */
+                        public function add(string $value): void
+                        {
+                            $this->append($value);
+                        }
+                    }
+
+                    /**
+                     * @psalm-suppress ImmutableDependency
+                     * @extends \ArrayObject<int, string>
+                     */
+                    abstract class Component extends \ArrayObject
+                    {
+                        use HasItems;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $b = new Button();
+                    $b->add((string) $_GET["x"]);
+                    echo serialize($b);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'subclassDetectsTaintThroughSpecializedTraitMethodThisInInheritedFromParent' => [
+                'code' => '<?php
+                    trait HasItems
+                    {
+                        /** @psalm-taint-specialize */
+                        public function add(string $value): void
+                        {
+                            $this->append($value);
+                        }
+
+                        /** @psalm-taint-specialize */
+                        public function dump(): string
+                        {
+                            return serialize($this);
+                        }
+                    }
+
+                    /**
+                     * @psalm-suppress ImmutableDependency
+                     * @extends \ArrayObject<int, string>
+                     */
+                    abstract class Component extends \ArrayObject
+                    {
+                        use HasItems;
+                    }
+
+                    final class Button extends Component {}
+
+                    final class Table extends Component {}
+
+                    $b = new Button();
+                    $b->add((string) $_GET["x"]);
+                    echo $b->dump();',
                 'error_message' => 'TaintedHtml',
             ],
             'staticCallThroughSubclassOfInheritedMethodEscapingAnotherKind' => [

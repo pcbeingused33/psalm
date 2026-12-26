@@ -190,9 +190,127 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // the method runs under the strict_types of its own file, the code of the caller under its own
         $strict_types = $context->strict_types;
 
-        $this->getFunctionLikeAnalyzer($method_name)?->analyze($context, new NodeDataProvider(), null, true);
+        $method_analyzer = $this->getFunctionLikeAnalyzer($method_name);
+
+        if ($method_analyzer !== null) {
+            $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+        } else {
+            $this->analyzeTraitMethodForInheritingClass($method_name, $context);
+        }
 
         $context->strict_types = $strict_types;
+    }
+
+    private function analyzeTraitMethodForInheritingClass(string $method_name, Context $context): void
+    {
+        $codebase = $this->getFileAnalyzer()->project_analyzer->getCodebase();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($this->fq_class_name, strtolower($method_name)),
+        );
+
+        if ($declaring_method_id === null
+            || strtolower($declaring_method_id->fq_class_name) === strtolower($this->fq_class_name)
+        ) {
+            return;
+        }
+
+        foreach ($this->class->stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\TraitUse
+                && $this->analyzeTraitUseMethodForInheritingClass(
+                    $stmt,
+                    $this->source->getAliases(),
+                    $method_name,
+                    $declaring_method_id,
+                    $context,
+                )
+            ) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * @param array<lowercase-string, true> $using_traits
+     */
+    private function analyzeTraitUseMethodForInheritingClass(
+        PhpParser\Node\Stmt\TraitUse $stmt,
+        Aliases $aliases,
+        string $method_name,
+        MethodIdentifier $declaring_method_id,
+        Context $context,
+        array $using_traits = [],
+    ): bool {
+        $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
+        $codebase = $project_analyzer->getCodebase();
+
+        foreach ($stmt->traits as $trait) {
+            $fq_trait_name = $codebase->classlikes->getUnAliasedName(
+                self::getFQCLNFromNameObject($trait, $aliases),
+            );
+            $fq_trait_name_lc = strtolower($fq_trait_name);
+
+            if (isset($using_traits[$fq_trait_name_lc])
+                || !$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)
+            ) {
+                continue;
+            }
+
+            $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
+
+            try {
+                $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
+                $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name);
+                $trait_aliases = $trait_storage->aliases;
+
+                if ($trait_aliases === null) {
+                    continue;
+                }
+
+                $trait_analyzer = new TraitAnalyzer(
+                    $trait_node,
+                    $trait_file_analyzer,
+                    $trait_storage->name,
+                    $trait_aliases,
+                    $this->parent_fq_class_name,
+                    $this->fq_class_name,
+                );
+
+                foreach ($trait_node->stmts as $trait_stmt) {
+                    if ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                        if ($this->analyzeTraitUseMethodForInheritingClass(
+                            $trait_stmt,
+                            $trait_aliases,
+                            $method_name,
+                            $declaring_method_id,
+                            $context,
+                            $using_traits + [$fq_trait_name_lc => true],
+                        )) {
+                            return true;
+                        }
+                    } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod
+                        && $fq_trait_name_lc === strtolower($declaring_method_id->fq_class_name)
+                        && strtolower($trait_stmt->name->name) === $declaring_method_id->method_name
+                    ) {
+                        $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
+
+                        if (strtolower($trait_stmt->name->name) !== strtolower($method_name)) {
+                            $method_analyzer->name_in_class = FunctionLikeAnalyzer::getAliasOfTraitMethod(
+                                $codebase->classlike_storage_provider->get($this->fq_class_name),
+                                $declaring_method_id,
+                            ) ?? $method_name;
+                        }
+
+                        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+                        return true;
+                    }
+                }
+            } finally {
+                $trait_file_analyzer->clearSourceBeforeDestruction();
+            }
+        }
+
+        return false;
     }
 
     /**

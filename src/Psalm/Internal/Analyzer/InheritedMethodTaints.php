@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -73,13 +74,20 @@ final class InheritedMethodTaints
 
         self::$bodies[$key] = null;
 
+        $storage_method_id = $codebase->methods->getDeclaringMethodId($declaring_method_id);
+
+        if ($storage_method_id === null) {
+            return null;
+        }
+
         try {
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            $method_storage = $codebase->methods->getStorage($storage_method_id);
         } catch (InvalidArgumentException) {
             return null;
         }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $declaring_file_path = $declaring_class_storage->location?->file_path;
 
         // the taints of an object of a class specialized per instance already travel with the object
         if ($method_storage->is_static
@@ -87,6 +95,7 @@ final class InheritedMethodTaints
             || $class_storage->specialize_instance
             || $method_storage->abstract
             || $method_storage->location === null
+            || $declaring_file_path === null
             || !$declaring_class_storage->user_defined
             || $declaring_class_storage->is_trait
             || $declaring_class_storage->is_interface
@@ -98,6 +107,7 @@ final class InheritedMethodTaints
             // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
             // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
             || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
+            || !($codebase->scanner->getScannedFiles()[$declaring_file_path] ?? false)
             || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
         ) {
             return null;
@@ -117,9 +127,17 @@ final class InheritedMethodTaints
                 $class,
                 $declaring_class,
                 $declaring_method_id,
+                $method_storage,
                 $suffix,
             ): void {
-                self::analyzeBody($file_analyzer, $class, $declaring_class, $declaring_method_id, $suffix);
+                self::analyzeBody(
+                    $file_analyzer,
+                    $class,
+                    $declaring_class,
+                    $declaring_method_id,
+                    $method_storage,
+                    $suffix,
+                );
             },
         );
 
@@ -131,6 +149,7 @@ final class InheritedMethodTaints
         string $class,
         string $declaring_class,
         MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
         string $suffix,
     ): void {
         $class_analyzer = $file_analyzer->getClassAnalyzer(strtolower($declaring_class));
@@ -155,6 +174,22 @@ final class InheritedMethodTaints
         $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
+            $taint_flow_graph = $file_analyzer->getCodebase()->taint_flow_graph;
+
+            if ($taint_flow_graph !== null
+                && $method_storage->specialize_call
+                && $method_storage->location !== null
+            ) {
+                $this_in_node = DataFlowNode::getForAssignment(
+                    '$this in ' . (string) $declaring_method_id,
+                    $method_storage->location,
+                );
+                $taint_flow_graph->addNode($this_in_node);
+                $context->vars_in_scope['$this'] = $context->vars_in_scope['$this']->setParentNodes([
+                    $this_in_node->id => $this_in_node,
+                ]);
+            }
+
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
             IssueBuffer::stopDiscardedRecording($edits_before);

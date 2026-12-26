@@ -867,11 +867,11 @@ final class MethodCallReturnTypeFetcher
             : InheritedMethodTaints::getBodySuffix(
                 $statements_analyzer,
                 $method_id->fq_class_name,
-                $declaring_method_id,
+                $body_method_id,
             );
 
         return InheritedMethodTaints::withMethodSuffix(
-            $declaring_method_id,
+            $body_method_id,
             $body_suffix,
             static fn(): DataFlowNode => DataFlowNode::getForAssignment(
                 '$this in ' . (string) $body_method_id,
@@ -936,7 +936,7 @@ final class MethodCallReturnTypeFetcher
         // the nodes of the body of the method are keyed by the class it is analyzed as one of, which for a method
         // of a trait is the class using it
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
-        $cased_body_method_id = $body_method_id->fq_class_name . '::' . $method_storage->cased_name;
+        $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
 
         // only taint analysis follows the receiver: the variable-use graph doesn't need it
         $var_id = $taint_flow_graph
@@ -960,7 +960,7 @@ final class MethodCallReturnTypeFetcher
             : InheritedMethodTaints::getBodySuffix(
                 $statements_analyzer,
                 $method_id->fq_class_name,
-                $declaring_method_id,
+                $body_method_id,
             );
 
         // only unspecialized calls take the body's own return node: it would connect every specialized call's result
@@ -997,7 +997,7 @@ final class MethodCallReturnTypeFetcher
 
         if (!$is_declaring) {
             $declaring_method_call_node = InheritedMethodTaints::withMethodSuffix(
-                $declaring_method_id,
+                $body_method_id,
                 $body_suffix,
                 static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
                     $cased_body_method_id,
@@ -1250,7 +1250,7 @@ final class MethodCallReturnTypeFetcher
                 $taint_flow_graph->addNode($var_node);
 
                 $this_out_node = InheritedMethodTaints::withMethodSuffix(
-                    $declaring_method_id,
+                    FunctionLikeAnalyzer::getBodyMethodId($statements_analyzer->codebase, $method_id),
                     $body_suffix,
                     static fn(): DataFlowNode => DataFlowNode::getForAssignment(
                         '$this out of ' . $cased_body_method_id,
