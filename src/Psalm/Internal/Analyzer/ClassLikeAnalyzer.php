@@ -225,6 +225,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
+        $trait_file_analyzer->setRootFilePath(
+            $this->getFileAnalyzer()->getRootFilePath(),
+            $this->getFileAnalyzer()->getRootFileName(),
+        );
 
         try {
             $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
