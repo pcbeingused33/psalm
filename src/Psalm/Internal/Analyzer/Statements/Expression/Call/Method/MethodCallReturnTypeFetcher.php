@@ -854,7 +854,6 @@ final class MethodCallReturnTypeFetcher
     public static function getThisInNode(
         StatementsAnalyzer $statements_analyzer,
         MethodIdentifier $method_id,
-        MethodIdentifier $declaring_method_id,
         CodeLocation $method_location,
         string $specialization_key,
     ): DataFlowNode {
@@ -1234,7 +1233,6 @@ final class MethodCallReturnTypeFetcher
             $this_in_node = self::getThisInNode(
                 $statements_analyzer,
                 $method_id,
-                $declaring_method_id,
                 $method_location,
                 $specialization_key,
             );

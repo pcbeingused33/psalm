@@ -1045,7 +1045,6 @@ final class FunctionCallReturnTypeFetcher
         $this_node = MethodCallReturnTypeFetcher::getThisInNode(
             $statements_analyzer,
             $method_id,
-            $declaring_method_id,
             $storage->location,
             DataFlowNode::getSpecializationKey($call_location),
         );
