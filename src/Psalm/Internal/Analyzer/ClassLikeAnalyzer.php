@@ -190,79 +190,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // the method runs under the strict_types of its own file, the code of the caller under its own
         $strict_types = $context->strict_types;
 
-        $method_analyzer = $this->getFunctionLikeAnalyzer($method_name);
-
-        if ($method_analyzer !== null) {
-            $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
-        } else {
-            $this->analyzeTraitMethodForInheritingClass($method_name, $context);
-        }
+        $this->getFunctionLikeAnalyzer($method_name)?->analyze($context, new NodeDataProvider(), null, true);
 
         $context->strict_types = $strict_types;
-    }
-
-    private function analyzeTraitMethodForInheritingClass(string $method_name, Context $context): void
-    {
-        $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
-        $codebase = $project_analyzer->getCodebase();
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
-            new MethodIdentifier($this->fq_class_name, strtolower($method_name)),
-        );
-
-        if ($declaring_method_id === null
-            || strtolower($declaring_method_id->fq_class_name) === strtolower($this->fq_class_name)
-            || !$codebase->classlikes->hasFullyQualifiedTraitName($declaring_method_id->fq_class_name)
-        ) {
-            return;
-        }
-
-        $fq_trait_name = $declaring_method_id->fq_class_name;
-        $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name);
-        $trait_aliases = $trait_storage->aliases;
-
-        if ($trait_aliases === null) {
-            return;
-        }
-
-        $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
-        $trait_file_analyzer->setRootFilePath(
-            $this->getFileAnalyzer()->getRootFilePath(),
-            $this->getFileAnalyzer()->getRootFileName(),
-        );
-
-        try {
-            $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
-
-            foreach ($trait_node->stmts as $trait_stmt) {
-                if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod
-                    && strtolower($trait_stmt->name->name) === $declaring_method_id->method_name
-                ) {
-                    $trait_analyzer = new TraitAnalyzer(
-                        $trait_node,
-                        $trait_file_analyzer,
-                        $trait_storage->name,
-                        $trait_aliases,
-                        $this->parent_fq_class_name,
-                        $this->fq_class_name,
-                    );
-
-                    $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
-
-                    if (strtolower($trait_stmt->name->name) !== strtolower($method_name)) {
-                        $method_analyzer->name_in_class = FunctionLikeAnalyzer::getAliasOfTraitMethod(
-                            $codebase->classlike_storage_provider->get($this->fq_class_name),
-                            $declaring_method_id,
-                        ) ?? $method_name;
-                    }
-
-                    $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
-
-                    return;
-                }
-            }
-        } finally {
-            $trait_file_analyzer->clearSourceBeforeDestruction();
-        }
     }
 
     /**
